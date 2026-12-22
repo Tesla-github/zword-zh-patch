@@ -1,0 +1,7 @@
+upstream/
+dist/
+l10n/extracted.json
+l10n/core_preview.txt
+l10n/untranslated.json
+untranslated.json
+__pycache__/

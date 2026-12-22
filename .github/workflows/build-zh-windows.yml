@@ -1,0 +1,97 @@
+name: Build Zword GUI (zh-CN Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "上游 sai2fast/zword 的版本标签或分支 (如 v0.2.4 或 main)"
+        required: true
+        default: "v0.2.4"
+      publish_release:
+        description: "是否自动发布到本仓库 Releases"
+        type: boolean
+        default: false
+  push:
+    paths:
+      - "l10n/zh_cn.json"
+      - "tools/l10n_patch.py"
+      - ".github/workflows/build-zh-windows.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    env:
+      UPSTREAM_REF: ${{ github.event.inputs.upstream_ref || 'v0.2.4' }}
+
+    steps:
+      - name: Checkout localization repo
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify zh-CN dictionary
+        run: python tools/l10n_patch.py verify --dict l10n/zh_cn.json
+
+      - name: Sparse clone upstream Zword GUI
+        shell: pwsh
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse --branch $env:UPSTREAM_REF https://github.com/sai2fast/zword.git upstream
+          Push-Location upstream
+          git sparse-checkout set gui
+          Pop-Location
+
+      - name: Apply CJK font patch and zh-CN translations
+        shell: pwsh
+        run: |
+          python tools/l10n_patch.py apply --gui-dir upstream/gui --dict l10n/zh_cn.json
+          python tools/l10n_patch.py diff --gui-dir upstream/gui --dict l10n/zh_cn.json --out untranslated.json
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: upstream/gui -> target
+
+      - name: Build zword-gui.exe (Release)
+        shell: pwsh
+        working-directory: upstream/gui
+        run: cargo build --release --locked
+
+      - name: Package Windows zh-CN zip
+        shell: pwsh
+        run: |
+          $safeRef = ($env:UPSTREAM_REF -replace '[^A-Za-z0-9._-]', '_')
+          $stage = "dist/Zword-Windows-zh-CN-$safeRef"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "upstream/gui/target/release/zword-gui.exe" "$stage/zword-gui.exe"
+          Copy-Item "untranslated.json" "$stage/untranslated.json"
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/Zword-Windows-zh-CN-$safeRef.zip" -Force
+          echo "ARTIFACT_ZIP=dist/Zword-Windows-zh-CN-$safeRef.zip" >> $env:GITHUB_ENV
+          echo "SAFE_REF=$safeRef" >> $env:GITHUB_ENV
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zword-Windows-zh-CN-${{ env.SAFE_REF }}
+          path: |
+            ${{ env.ARTIFACT_ZIP }}
+            untranslated.json
+
+      - name: Publish GitHub Release
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: zh-${{ env.SAFE_REF }}
+          name: Zword GUI 中文版 (${{ env.UPSTREAM_REF }})
+          body: |
+            基于上游 `sai2fast/zword` `${{ env.UPSTREAM_REF }}` 自动打补丁编译的简体中文版 `zword-gui.exe`。
+            使用方式：直接替换官方 Windows 预览包中的 `zword-gui.exe`（保留原目录的 `zword-mcp.exe` 与 notices 文件）。
+          files: ${{ env.ARTIFACT_ZIP }}
