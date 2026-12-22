@@ -516,6 +516,9 @@ def cmd_diff(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Zword GUI 抗更新中文汉化工具")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
